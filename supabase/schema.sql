@@ -1,93 +1,93 @@
--- AI Planner database schema
--- Run this after linking your Supabase project.
+create extension if not exists pgcrypto;
 
-create extension if not exists "pgcrypto";
+do $$ begin
+  create type user_role as enum ('admin', 'member');
+exception
+  when duplicate_object then null;
+end $$;
 
-create table if not exists public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
-  full_name text,
-  role text not null default 'member' check (role in ('admin', 'member')),
-  avatar_url text,
+do $$ begin
+  create type task_status as enum ('todo', 'in_progress', 'done');
+exception
+  when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type task_priority as enum ('low', 'medium', 'high');
+exception
+  when duplicate_object then null;
+end $$;
+
+create table if not exists users (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(trim(name)) between 2 and 80),
+  email text not null unique,
+  password_hash text not null,
+  role user_role not null default 'member',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
-create table if not exists public.tasks (
+create table if not exists projects (
   id uuid primary key default gen_random_uuid(),
-  title text not null,
-  description text,
-  status text not null default 'todo' check (status in ('todo', 'in_progress', 'done')),
-  priority text not null default 'medium' check (priority in ('low', 'medium', 'high')),
+  name text not null check (char_length(trim(name)) between 2 and 120),
+  description text not null default '',
+  owner_id uuid not null references users(id) on delete restrict,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists project_members (
+  project_id uuid not null references projects(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (project_id, user_id)
+);
+
+create table if not exists tasks (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (char_length(trim(title)) between 2 and 160),
+  description text not null default '',
+  project_id uuid not null references projects(id) on delete cascade,
+  status task_status not null default 'todo',
+  priority task_priority not null default 'medium',
   due_date timestamptz,
-  created_by uuid not null references public.profiles(id) on delete cascade,
-  assigned_to uuid references public.profiles(id) on delete set null,
-  is_archived boolean not null default false,
+  created_by uuid not null references users(id) on delete restrict,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
-create table if not exists public.task_comments (
-  id uuid primary key default gen_random_uuid(),
-  task_id uuid not null references public.tasks(id) on delete cascade,
-  user_id uuid not null references public.profiles(id) on delete cascade,
-  content text not null,
-  created_at timestamptz not null default now()
+create table if not exists task_assignees (
+  task_id uuid not null references tasks(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (task_id, user_id)
 );
 
-create table if not exists public.activity_logs (
-  id uuid primary key default gen_random_uuid(),
-  actor_id uuid references public.profiles(id) on delete set null,
-  action text not null,
-  entity_type text not null,
-  entity_id uuid,
-  metadata jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now()
-);
+create index if not exists idx_project_members_user on project_members(user_id);
+create index if not exists idx_tasks_project on tasks(project_id);
+create index if not exists idx_tasks_status on tasks(status);
+create index if not exists idx_task_assignees_user on task_assignees(user_id);
 
-create index if not exists idx_tasks_created_by on public.tasks(created_by);
-create index if not exists idx_tasks_assigned_to on public.tasks(assigned_to);
-create index if not exists idx_tasks_status on public.tasks(status);
-create index if not exists idx_tasks_due_date on public.tasks(due_date);
-create index if not exists idx_task_comments_task_id on public.task_comments(task_id);
-create index if not exists idx_activity_logs_actor_id on public.activity_logs(actor_id);
-
-create or replace function public.set_updated_at()
-returns trigger
-language plpgsql
-as $$
+create or replace function set_updated_at()
+returns trigger as $$
 begin
   new.updated_at = now();
   return new;
 end;
-$$;
+$$ language plpgsql;
 
-drop trigger if exists profiles_set_updated_at on public.profiles;
-create trigger profiles_set_updated_at
-before update on public.profiles
-for each row
-execute function public.set_updated_at();
+drop trigger if exists set_users_updated_at on users;
+create trigger set_users_updated_at
+before update on users
+for each row execute function set_updated_at();
 
-drop trigger if exists tasks_set_updated_at on public.tasks;
-create trigger tasks_set_updated_at
-before update on public.tasks
-for each row
-execute function public.set_updated_at();
+drop trigger if exists set_projects_updated_at on projects;
+create trigger set_projects_updated_at
+before update on projects
+for each row execute function set_updated_at();
 
-create or replace function public.handle_new_user()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  insert into public.profiles (id, full_name)
-  values (new.id, coalesce(new.raw_user_meta_data ->> 'full_name', ''));
-  return new;
-end;
-$$;
-
-drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created
-after insert on auth.users
-for each row
-execute function public.handle_new_user();
+drop trigger if exists set_tasks_updated_at on tasks;
+create trigger set_tasks_updated_at
+before update on tasks
+for each row execute function set_updated_at();
