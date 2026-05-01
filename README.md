@@ -80,9 +80,14 @@ This repository is configured for a single Railway service. Express serves the R
 
    ```bash
    NODE_ENV=production
+   JWT_EXPIRES_IN=7d
+   ```
+
+   The service will boot without database variables so the first Railway deployment can succeed. Add these before using signup, login, projects, or tasks:
+
+   ```bash
    DATABASE_URL=your-production-supabase-postgres-url
    JWT_SECRET=your-32-plus-character-secret
-   JWT_EXPIRES_IN=7d
    ADMIN_REGISTRATION_KEY=your-admin-registration-key
    ```
 
@@ -99,7 +104,7 @@ This repository is configured for a single Railway service. Express serves the R
    /health
    ```
 
-Railway supplies `PORT`; the API binds to `process.env.PORT` and retries Supabase Postgres connections for cold starts.
+Railway supplies `PORT`; the API binds to `process.env.PORT` and retries Supabase Postgres connections for cold starts. `/health` stays available even when `DATABASE_URL` is missing, and database-backed API routes return `503` until it is configured.
 
 ### Two-Service Deployment
 
